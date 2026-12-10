@@ -2,20 +2,23 @@
 # check=skip=FromPlatformFlagConstDisallowed
 
 # Simulation environment for darwin: ngspice with OSDI support, the IHP SG13G2
-# open PDK with its Verilog-A models compiled by OpenVAF, and a Python venv.
+# open PDK with its Verilog-A models compiled by OpenVAF-Reloaded, and a Python venv.
 #
 # The image must run on CPUs without x86-64-v2 (gitlab-runner01 at fing is one),
 # so nothing in it may be compiled for the build machine's CPU.
 
 ARG UBUNTU_VERSION=24.04
 ARG NGSPICE_VERSION=ngspice-46
-ARG OPENVAF_VERSION=23_5_0
+# OpenVAF-Reloaded, not the original OpenVAF: 23.5.0 crashes on --target_cpu.
+ARG OPENVAF_VERSION=v24.0.2mob
+ARG OPENVAF_SHA256=b12b7b1726d103e18c2588c3a1f91f8475cf03df8a3bde14d919797d221e3110
 ARG PDK_COMMIT=f7aa209403076543d9c31f43f039e22cf04f424a
 
 FROM --platform=linux/amd64 ubuntu:${UBUNTU_VERSION} AS builder
 
 ARG NGSPICE_VERSION
 ARG OPENVAF_VERSION
+ARG OPENVAF_SHA256
 ARG PDK_COMMIT
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -34,10 +37,15 @@ RUN git clone --depth 1 --branch ${NGSPICE_VERSION} \
     && make -j"$(nproc)" \
     && make install
 
-RUN wget -q https://openva.fra1.cdn.digitaloceanspaces.com/openvaf_${OPENVAF_VERSION}_linux_amd64.tar.gz \
-        -O /tmp/openvaf.tar.gz \
-    && tar -xzf /tmp/openvaf.tar.gz -C /usr/local/bin \
-    && chmod +x /usr/local/bin/openvaf
+# The openvaf-r release binary links against Ubuntu 24.04's LLVM 18.
+RUN apt-get update && apt-get install -y --no-install-recommends libllvm18 \
+    && rm -rf /var/lib/apt/lists/* \
+    && wget -q https://github.com/OpenVAF/OpenVAF-Reloaded/releases/download/${OPENVAF_VERSION}/openvaf-r-${OPENVAF_VERSION}-linux-x86_64.tar.gz \
+        -O /tmp/openvaf-r.tar.gz \
+    && echo "${OPENVAF_SHA256}  /tmp/openvaf-r.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/openvaf-r.tar.gz -C /tmp \
+    && install -m 755 /tmp/openvaf-r-${OPENVAF_VERSION}-linux-x86_64/bin/openvaf-r /usr/local/bin/openvaf-r \
+    && openvaf-r --version
 
 WORKDIR /opt/pdk/IHP-Open-PDK
 RUN git init -q \
@@ -47,11 +55,15 @@ RUN git init -q \
 
 # OpenVAF compiles for the build machine's CPU ("native") unless told otherwise.
 # Patch the PDK script to build generic code, and fail if the patch stops
-# matching all four model lines.
+# matching all four model lines. The script ignores compiler errors, so check
+# that every model was built.
 RUN cd ihp-sg13g2/libs.tech/verilog-a \
     && sed -i 's/^\$COMPILER /$COMPILER --target_cpu generic /' openvaf-compile-va.sh \
     && test "$(grep -c -- '--target_cpu generic' openvaf-compile-va.sh)" -eq 4 \
-    && ./openvaf-compile-va.sh
+    && ./openvaf-compile-va.sh \
+    && for m in psp103 psp103_nqs r3_cmc mosvar; do \
+           test -s ../ngspice/osdi/$m.osdi || { echo "missing $m.osdi" >&2; exit 1; }; \
+       done
 
 
 FROM --platform=linux/amd64 ubuntu:${UBUNTU_VERSION} AS env

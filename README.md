@@ -15,7 +15,7 @@ ghcr.io/juliaazziz/darwin-env:main
 |---|---|
 | Ubuntu | 24.04 (linux/amd64) |
 | ngspice | `ngspice-46`, built with OSDI support |
-| OpenVAF | 23.5.0 |
+| OpenVAF-Reloaded | v24.0.2mob (build stage only, not in the image) |
 | IHP SG13G2 open PDK | commit `f7aa209` (ngspice models and the standard-cell and I/O SPICE netlists) |
 | Python | 3.12 venv in `/opt/venv` with numpy 2.3.1, matplotlib 3.10.3, pytest 9.2.0 |
 
@@ -26,8 +26,9 @@ ngspice and the venv on `PATH`. It runs as the `ubuntu` user.
 
 The image has to run on CI machines without x86-64-v2 (no SSE4.2 or POPCNT), so:
 
-- the PDK's Verilog-A models are compiled with `openvaf --target_cpu generic`
-  instead of OpenVAF's default, which targets the build machine's CPU;
+- the PDK's Verilog-A models are compiled with `openvaf-r --target_cpu generic`
+  instead of the default, which targets the build machine's CPU. This needs
+  OpenVAF-Reloaded: the original OpenVAF 23.5.0 crashes on `--target_cpu`;
 - numpy stays below 2.4, whose x86_64 wheels require x86-64-v2.
 
 The workflow checks this by running the smoke test and numpy under QEMU
