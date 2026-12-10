@@ -1,0 +1,10 @@
+darwin-env
+
+This repository is derived from darwin (https://github.com/lucasnovoc/darwin),
+which carries the following notice:
+
+  darwin
+  Copyright 2026 Lucas Novo and Martín Gutierrez
+
+  This product was developed as a final degree project at the Facultad de
+  Ingeniería, Universidad de la República (Uruguay).

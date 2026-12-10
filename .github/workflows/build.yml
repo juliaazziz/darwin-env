@@ -1,0 +1,84 @@
+name: Build image
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/darwin-env
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=sha
+
+      - name: Build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: darwin-env:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # The GitLab runner that uses this image has no x86-64-v2, while GitHub's
+      # runners do. Emulate an older CPU (QEMU's qemu64: SSE3, no SSSE3/SSE4/POPCNT)
+      # and run the smoke test and numpy under it.
+      - name: Check it runs on a CPU without x86-64-v2
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-user-static
+          old_cpu() {
+            docker run --rm \
+              -v /usr/bin/qemu-x86_64-static:/usr/local/bin/qemu-x86_64-static:ro \
+              darwin-env:ci qemu-x86_64-static -cpu qemu64 "$@"
+          }
+
+          # Make sure the emulated CPU really lacks x86-64-v2, or this step proves nothing.
+          old_cpu /lib64/ld-linux-x86-64.so.2 --help | tee hwcaps.txt
+          if grep -q 'x86-64-v2 (supported' hwcaps.txt; then
+            echo "::error::Emulated CPU supports x86-64-v2"
+            exit 1
+          fi
+
+          old_cpu /opt/ngspice/bin/ngspice -b /opt/darwin-env/smoke_test.sp | tee smoke.txt
+          grep -q id_max smoke.txt
+
+          old_cpu /usr/bin/python3 -c "
+          import sys
+          sys.path.insert(0, '/opt/venv/lib/python3.12/site-packages')
+          import numpy
+          print('numpy', numpy.__version__, numpy.arange(1000.0).sum())
+          "
+
+      - if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
